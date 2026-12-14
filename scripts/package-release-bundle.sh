@@ -52,6 +52,9 @@ cp scripts/install.sh "$package_dir/install.sh"
 cp scripts/install-openrc.sh "$package_dir/install-openrc.sh"
 cp scripts/lib/install-common.sh "$package_dir/lib/install-common.sh"
 cp scripts/upgrade.sh "$package_dir/upgrade.sh"
+if [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
+  printf '%s\n' "$GITHUB_REPOSITORY" > "$package_dir/release-repository"
+fi
 cp packaging/systemd/noders.service "$package_dir/packaging/systemd/noders.service"
 chmod +x "$package_dir/install.sh" "$package_dir/install-openrc.sh" "$package_dir/upgrade.sh" "$package_dir/${BIN_NAME}"
 tar -C dist -czf "${package_dir}.tar.gz" "$(basename "$package_dir")"

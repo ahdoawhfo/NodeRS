@@ -987,6 +987,9 @@ install_management_support() {
   install_support_file "$staging_dir/install.sh" "$support_dir/install.sh" 0755
   install_support_file "$staging_dir/install-openrc.sh" "$support_dir/install-openrc.sh" 0755
   install_support_file "$staging_dir/upgrade.sh" "$support_dir/upgrade.sh" 0755
+  if [[ -f "$staging_dir/release-repository" ]]; then
+    install_support_file "$staging_dir/release-repository" "$support_dir/release-repository" 0644
+  fi
   install_support_file "$staging_dir/lib/install-common.sh" "$support_dir/lib/install-common.sh" 0644
   write_manager_install_env "$support_dir/install.env"
 }

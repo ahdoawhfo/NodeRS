@@ -8,11 +8,13 @@ on:
       - 'v*'
     paths:
       - '.github/workflows/release.yml'
+      - '.github/workflows/protocol-test.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'src/**'
       - 'scripts/**'
       - 'packaging/**'
+      - 'workflows/**'
   workflow_dispatch:
     inputs:
       release_tag:
@@ -23,6 +25,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   BIN_NAME: noders
@@ -268,3 +274,45 @@ jobs:
           else
             gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" dist/*.tar.gz dist/*.sha256
           fi
+
+  custom-protocol-tests:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/custom'
+    uses: ./.github/workflows/protocol-test.yml
+
+  publish-custom:
+    name: Publish tested custom update
+    if: github.event_name == 'push' && github.ref == 'refs/heads/custom'
+    needs: [build-gnu, build-arm64-gnu, build-musl, build-arm64-musl, custom-protocol-tests]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: linux-release-bundle-*
+          path: dist
+          merge-multiple: true
+      - name: Verify packages and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          for platform in linux-amd64 linux-arm64 linux-amd64-musl linux-arm64-musl; do
+            sha256sum --strict -c "noders-${RELEASE_TAG}-${platform}.tar.gz.sha256"
+          done
+
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.verification.verified)" = true
+          current_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/custom" --jq .object.sha)"
+          if [[ "$current_sha" != "$GITHUB_SHA" ]]; then
+            echo "custom now points at $current_sha; skipping superseded build"
+            exit 0
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists"
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --latest --title "NodeRS ${RELEASE_TAG:0:14}" \
+            --notes "Built from signed custom commit $GITHUB_SHA after the Linux and Mihomo tests passed." \
+            ./*.tar.gz ./*.sha256

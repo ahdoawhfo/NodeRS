@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPOSITORY="${NODERS_REPOSITORY:-MoeclubM/NodeRS}"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPOSITORY="MoeclubM/NodeRS"
+if [[ -f "$SCRIPT_DIR/release-repository" ]]; then
+  read -r REPOSITORY < "$SCRIPT_DIR/release-repository"
+fi
+REPOSITORY="${NODERS_REPOSITORY:-$REPOSITORY}"
+if [[ ! "$REPOSITORY" =~ ^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$ ]]; then
+  echo "Invalid NodeRS release repository" >&2
+  exit 1
+fi
 COMMON_LIB_PATH="$SCRIPT_DIR/lib/install-common.sh"
 PREFIX="/usr/local"
 CONFIG_DIR="/etc/noders/anytls"
@@ -52,7 +60,7 @@ Options:
   -h, --help            Show this help message
 
 Environment:
-  NODERS_REPOSITORY     Release repository, default: MoeclubM/NodeRS
+  NODERS_REPOSITORY     Override the installed bundle's release repository
 
 Examples:
   bash upgrade.sh
@@ -220,7 +228,7 @@ bootstrap_release() {
   need_cmd tar
   need_cmd mktemp
 
-  local tag asset_suffix package_name archive_path package_root
+  local tag asset_suffix package_name archive_path package_root archive_url expected checksum
   tag="$(resolve_release_tag)"
   asset_suffix="$(detect_asset_suffix)"
   package_name="noders-${tag}-${asset_suffix}"
@@ -228,7 +236,18 @@ bootstrap_release() {
   archive_path="$TMP_ROOT/${package_name}.tar.gz"
 
   echo "Downloading ${package_name}.tar.gz from GitHub Release ${tag}"
-  curl -fL -o "$archive_path" "https://github.com/${REPOSITORY}/releases/download/${tag}/${package_name}.tar.gz"
+  archive_url="https://github.com/${REPOSITORY}/releases/download/${tag}/${package_name}.tar.gz"
+  curl -fL -o "$archive_path" "$archive_url"
+  if [[ -f "$SCRIPT_DIR/release-repository" ]]; then
+    need_cmd sha256sum
+    curl -fL -o "$archive_path.sha256" "$archive_url.sha256"
+    read -r expected _ < "$archive_path.sha256"
+    checksum="$(sha256sum "$archive_path")"
+    if [[ ! "$expected" =~ ^[a-f0-9]{64}$ || "${checksum%% *}" != "$expected" ]]; then
+      echo "NodeRS release checksum validation failed" >&2
+      exit 1
+    fi
+  fi
   tar -xzf "$archive_path" -C "$TMP_ROOT"
   package_root="$TMP_ROOT/$package_name"
   [[ -d "$package_root" ]] || {

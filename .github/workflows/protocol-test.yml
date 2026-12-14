@@ -10,6 +10,7 @@ on:
       - 'workflows/**'
       - '.github/workflows/protocol-test.yml'
   pull_request:
+  workflow_call:
   workflow_dispatch:
     inputs:
       protocol:
