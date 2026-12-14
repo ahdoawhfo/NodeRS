@@ -1,0 +1,9 @@
+[Unit]
+Description=Check and download a verified NodeRS release
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/noders update --download-dir /var/cache/noders
+TimeoutStartSec=5min

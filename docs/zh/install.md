@@ -122,6 +122,31 @@ noders update --version v0.1.50
 noders update --no-restart
 ```
 
+带有发布仓库信息的安装包会记录来源。之后运行 `noders update` 时会跟随该仓库的最新 Release。一次性切换来源可以在命令前设置 `NODERS_REPOSITORY`。
+
+### 定期检查并缓存更新
+
+`noders update --check` 查询最新 Release。`noders update --download-dir /var/cache/noders` 还会校验 SHA256，将对应平台的安装包缓存为 `/var/cache/noders/candidate.tar.gz`。两种模式都不会替换正在运行的程序。维护窗口执行 `sudo noders update` 时，若缓存匹配最新发布的校验和，升级器会复用它。
+
+从解包目录启用每天检查。systemd 节点执行：
+
+```bash
+sudo install -m 0644 packaging/systemd/noders-update-check.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now noders-update-check.timer
+sudo systemctl start noders-update-check.service
+```
+
+Alpine/OpenRC 节点使用 BusyBox crond：
+
+```bash
+sudo install -m 0755 packaging/openrc/noders-update-check /etc/periodic/daily/noders-update-check
+sudo rc-update add crond default
+sudo rc-service crond start
+```
+
+定时配置使用默认的 `/usr/local/bin/noders`。安装时换过前缀的节点，请把定时配置里的命令路径改成实际安装路径。
+
 或使用脚本（会保留机器配置、证书、ACME 账号和状态；旧的 `noders-anytls`、`noders-<machine_id>` 命名会先迁移到当前实例名再换二进制）：
 
 ```bash

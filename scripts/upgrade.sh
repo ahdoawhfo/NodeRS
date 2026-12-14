@@ -22,6 +22,9 @@ SERVICE_NAME="noders"
 LEGACY_SERVICE_NAME="${SERVICE_NAME}-anytls"
 VERSION="latest"
 NO_RESTART=0
+CHECK_ONLY=0
+DOWNLOAD_DIR=""
+CACHED_BUNDLE="/var/cache/noders/candidate.tar.gz"
 TMP_ROOT=""
 BACKUP_BINARY=""
 RESTART_STATE="pending"
@@ -57,6 +60,8 @@ Options:
   --prefix <path>       Binary prefix, default: /usr/local
   --config-dir <path>   Config directory, default: /etc/noders/anytls
   --no-restart          Replace the binary but do not restart services
+  --check               Check the configured repository for an update
+  --download-dir <path> Check and cache a verified candidate.tar.gz in this directory
   -h, --help            Show this help message
 
 Environment:
@@ -187,6 +192,15 @@ parse_args() {
         NO_RESTART=1
         shift
         ;;
+      --check)
+        CHECK_ONLY=1
+        shift
+        ;;
+      --download-dir)
+        DOWNLOAD_DIR="${2:?--download-dir requires a path}"
+        CHECK_ONLY=1
+        shift 2
+        ;;
       -h|--help)
         usage
         exit 0
@@ -215,7 +229,7 @@ resolve_release_tag() {
 
   need_cmd curl
   local tag
-  tag="$(curl -fsSL "https://api.github.com/repos/$REPOSITORY/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
+  tag="$(curl -fsSL --max-time 20 "https://api.github.com/repos/$REPOSITORY/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
   [[ -n "$tag" ]] || {
     echo "Unable to detect the latest release tag for $REPOSITORY" >&2
     exit 1
@@ -223,31 +237,80 @@ resolve_release_tag() {
   printf '%s\n' "$tag"
 }
 
+bundle_checksum_matches() {
+  local bundle="$1" expected="$2" checksum
+  [[ -f "$bundle" ]] || return 1
+  checksum="$(sha256sum "$bundle")" || return 1
+  [[ "${checksum%% *}" == "$expected" ]]
+}
+
+download_release_bundle() {
+  local tag="$1" package_name="$2" archive_path="$3" verify="$4" cache_path="$5"
+  local archive_url expected
+  archive_url="https://github.com/$REPOSITORY/releases/download/$tag/$package_name.tar.gz"
+  if [[ "$verify" == 1 ]]; then
+    need_cmd sha256sum
+    curl -fsSL --max-time 30 -o "$TMP_ROOT/bundle.sha256" "$archive_url.sha256"
+    read -r expected _ < "$TMP_ROOT/bundle.sha256"
+    if [[ ! "$expected" =~ ^[a-f0-9]{64}$ ]]; then
+      echo "Invalid NodeRS release checksum" >&2
+      return 1
+    fi
+    if bundle_checksum_matches "$cache_path" "$expected"; then
+      echo "Using verified cached bundle from $REPOSITORY / $tag"
+      cp "$cache_path" "$archive_path"
+      bundle_checksum_matches "$archive_path" "$expected"
+      return
+    fi
+  fi
+
+  echo "Downloading ${package_name}.tar.gz from GitHub Release ${tag}"
+  curl -fL --max-time 240 -o "$archive_path" "$archive_url"
+  if [[ "$verify" == 1 ]] && ! bundle_checksum_matches "$archive_path" "$expected"; then
+    echo "NodeRS release checksum validation failed" >&2
+    return 1
+  fi
+}
+
+check_release() {
+  local tag="$1" installed_tag installed_checksum package_name cache_path
+  ensure_existing_installation
+  if [[ -f "$SCRIPT_DIR/installed-release" ]]; then
+    need_cmd sha256sum
+    read -r installed_tag installed_checksum < "$SCRIPT_DIR/installed-release"
+    if [[ "$tag" == "$installed_tag" ]] && bundle_checksum_matches "$(runtime_binary_path)" "$installed_checksum"; then
+      echo "NodeRS is up to date: $REPOSITORY / $tag"
+      return
+    fi
+  fi
+
+  echo "NodeRS update available or installed release unknown: $REPOSITORY / $tag"
+  [[ -n "$DOWNLOAD_DIR" ]] || return 0
+  need_cmd mktemp
+  install -d -m 0755 "$DOWNLOAD_DIR"
+  TMP_ROOT="$(mktemp -d "$DOWNLOAD_DIR/.noders.XXXXXXXX")"
+  cache_path="$DOWNLOAD_DIR/candidate.tar.gz"
+  package_name="noders-$tag-$(detect_asset_suffix)"
+  download_release_bundle "$tag" "$package_name" "$TMP_ROOT/candidate.tar.gz" 1 "$cache_path"
+  mv -fT "$TMP_ROOT/candidate.tar.gz" "$cache_path"
+  echo "Verified NodeRS bundle cached at $cache_path"
+}
+
 bootstrap_release() {
   need_cmd curl
   need_cmd tar
   need_cmd mktemp
 
-  local tag asset_suffix package_name archive_path package_root archive_url expected checksum
-  tag="$(resolve_release_tag)"
+  local tag="$1" asset_suffix package_name archive_path package_root verify=0
+  shift
   asset_suffix="$(detect_asset_suffix)"
   package_name="noders-${tag}-${asset_suffix}"
   TMP_ROOT="$(mktemp -d)"
   archive_path="$TMP_ROOT/${package_name}.tar.gz"
-
-  echo "Downloading ${package_name}.tar.gz from GitHub Release ${tag}"
-  archive_url="https://github.com/${REPOSITORY}/releases/download/${tag}/${package_name}.tar.gz"
-  curl -fL -o "$archive_path" "$archive_url"
   if [[ -f "$SCRIPT_DIR/release-repository" ]]; then
-    need_cmd sha256sum
-    curl -fL -o "$archive_path.sha256" "$archive_url.sha256"
-    read -r expected _ < "$archive_path.sha256"
-    checksum="$(sha256sum "$archive_path")"
-    if [[ ! "$expected" =~ ^[a-f0-9]{64}$ || "${checksum%% *}" != "$expected" ]]; then
-      echo "NodeRS release checksum validation failed" >&2
-      exit 1
-    fi
+    verify=1
   fi
+  download_release_bundle "$tag" "$package_name" "$archive_path" "$verify" "$CACHED_BUNDLE"
   tar -xzf "$archive_path" -C "$TMP_ROOT"
   package_root="$TMP_ROOT/$package_name"
   [[ -d "$package_root" ]] || {
@@ -801,8 +864,18 @@ main() {
   parse_args "$@"
   require_linux
 
-  if ! release_layout_present; then
-    bootstrap_release "$@"
+  if [[ "$CHECK_ONLY" == 1 ]] || ! release_layout_present; then
+    local tag
+    tag="$(resolve_release_tag)"
+    if [[ ! "$tag" =~ ^[a-zA-Z0-9][a-zA-Z0-9._+-]*$ ]]; then
+      echo "Invalid NodeRS release tag" >&2
+      exit 1
+    fi
+    if [[ "$CHECK_ONLY" == 1 ]]; then
+      check_release "$tag"
+      return
+    fi
+    bootstrap_release "$tag" "$@"
     return
   fi
 

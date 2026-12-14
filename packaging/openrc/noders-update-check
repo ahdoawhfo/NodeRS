@@ -1,0 +1,5 @@
+#!/bin/sh
+output=$(/usr/local/bin/noders update --download-dir /var/cache/noders 2>&1)
+status=$?
+logger -t noders-update-check -- "$output"
+exit "$status"

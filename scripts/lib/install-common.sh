@@ -380,7 +380,7 @@ action_usage() {
 Usage: noders <command> [options] [selector...]
 
 Commands:
-  update [--version <tag>] [--no-restart]
+  update [--version <tag>] [--no-restart | --check | --download-dir <path>]
       Upgrade the installed NodeRS binary.
 
   uninstall [--panel-type xboard|pxboard] [--all | --machine-id <id> | --machine <url> <key> <id>]
@@ -989,6 +989,9 @@ install_management_support() {
   install_support_file "$staging_dir/upgrade.sh" "$support_dir/upgrade.sh" 0755
   if [[ -f "$staging_dir/release-repository" ]]; then
     install_support_file "$staging_dir/release-repository" "$support_dir/release-repository" 0644
+  fi
+  if [[ -f "$staging_dir/installed-release" ]]; then
+    install_support_file "$staging_dir/installed-release" "$support_dir/installed-release" 0644
   fi
   install_support_file "$staging_dir/lib/install-common.sh" "$support_dir/lib/install-common.sh" 0644
   write_manager_install_env "$support_dir/install.env"

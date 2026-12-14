@@ -45,7 +45,7 @@ done
 
 package_dir="dist/${BIN_NAME}-${RELEASE_TAG}-${ASSET_SUFFIX}"
 rm -rf "$package_dir"
-mkdir -p "$package_dir/packaging/systemd" "$package_dir/lib"
+mkdir -p "$package_dir/packaging/systemd" "$package_dir/packaging/openrc" "$package_dir/lib"
 cp "target/${TARGET}/release/${BIN_NAME}" "$package_dir/${BIN_NAME}"
 cp README.md LICENSE config.example.toml "$package_dir/"
 cp scripts/install.sh "$package_dir/install.sh"
@@ -56,7 +56,11 @@ if [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
   printf '%s\n' "$GITHUB_REPOSITORY" > "$package_dir/release-repository"
 fi
 cp packaging/systemd/noders.service "$package_dir/packaging/systemd/noders.service"
+cp packaging/systemd/noders-update-check.{service,timer} "$package_dir/packaging/systemd/"
+cp packaging/openrc/noders-update-check "$package_dir/packaging/openrc/"
 chmod +x "$package_dir/install.sh" "$package_dir/install-openrc.sh" "$package_dir/upgrade.sh" "$package_dir/${BIN_NAME}"
+binary_checksum="$(sha256sum "$package_dir/${BIN_NAME}")"
+printf '%s %s\n' "$RELEASE_TAG" "${binary_checksum%% *}" > "$package_dir/installed-release"
 tar -C dist -czf "${package_dir}.tar.gz" "$(basename "$package_dir")"
 (
   cd dist
