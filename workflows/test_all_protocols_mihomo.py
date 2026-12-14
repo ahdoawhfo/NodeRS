@@ -357,7 +357,16 @@ def generate_mihomo_config(protocol, server_port, password, uuid_val, mixed_port
             "type": "vless", "server": "127.0.0.1", "port": server_port,
             "uuid": uuid_val, "tls": True, "servername": "node-test.local",
             "skip-cert-verify": True, "udp": True,
+            "flow": os.environ.get("VLESS_FLOW", ""), "packet-encoding": "xudp",
         })
+        if os.environ.get("VLESS_REALITY") == "1":
+            proxy.update({
+                "skip-cert-verify": False, "client-fingerprint": "chrome",
+                "reality-opts": {
+                    "public-key": os.environ["VLESS_REALITY_PUBLIC_KEY"],
+                    "short-id": os.environ["VLESS_REALITY_SHORT_ID"],
+                },
+            })
     elif protocol == "vmess":
         if not uuid_val:
             uuid_val = DEFAULT_UUID

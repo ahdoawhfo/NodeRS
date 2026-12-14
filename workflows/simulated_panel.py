@@ -14,6 +14,7 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
 SS_CIPHER = os.environ.get("SS_CIPHER", "2022-blake3-aes-128-gcm")
+VLESS_FLOW = os.environ.get("VLESS_FLOW", "")
 
 
 def ss_server_key(cipher):
@@ -29,6 +30,22 @@ SS_SERVER_KEY = ss_server_key(SS_CIPHER)
 
 def self_signed_cert_config():
     return {"cert_mode": "self_signed"}
+
+
+def vless_node_config(port):
+    settings = {"network": "tcp", "flow": VLESS_FLOW, "udp_relay_mode": "native"}
+    if os.environ.get("VLESS_REALITY") == "1":
+        settings.update({
+            "tls": 2, "tls_settings": None, "cert_config": None,
+            "reality_settings": {
+                "server_name": "node-test.local", "server_names": ["node-test.local"],
+                "server_port": 443,
+                "private_key": os.environ["VLESS_REALITY_PRIVATE_KEY"],
+                "public_key": os.environ["VLESS_REALITY_PUBLIC_KEY"],
+                "short_id": os.environ["VLESS_REALITY_SHORT_ID"],
+            },
+        })
+    return base_node_config("vless", port, settings)
 
 
 def base_node_config(protocol, server_port, extra=None):
@@ -119,9 +136,7 @@ PROTOCOL_CONFIGS = {
         "tuic", port,
         {"network": "udp", "congestion_control": "bbr", "udp_relay_mode": "native",
          "alpn": ["h3"]}),
-    "vless": lambda port: base_node_config(
-        "vless", port,
-        {"network": "tcp", "flow": "", "udp_relay_mode": "native"}),
+    "vless": vless_node_config,
     "vmess": lambda port: base_node_config(
         "vmess", port,
         {"network": "tcp", "tls": None, "tls_settings": None,

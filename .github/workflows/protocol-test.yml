@@ -40,15 +40,18 @@ jobs:
           python3 - <<'PY'
           import os, tomllib
           with open('Cargo.toml', 'rb') as source:
-              revision = tomllib.load(source)['dependencies']['aerion']['rev']
+              dependency = tomllib.load(source)['dependencies']['aerion']
+          revision = dependency['rev']
+          repository = dependency['git'].removeprefix('https://github.com/').removesuffix('.git')
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write(f'rev={revision}\n')
+              output.write(f'repository={repository}\n')
           PY
 
       - name: Checkout Aerion
         uses: actions/checkout@v5
         with:
-          repository: MoeclubM/Aerion
+          repository: ${{ steps.aerion.outputs.repository }}
           ref: ${{ steps.aerion.outputs.rev }}
           path: Aerion
 
@@ -129,3 +132,50 @@ jobs:
                 --verbose
               ;;
           esac
+
+      - name: Regress VLESS Vision TCP and XUDP with mihomo
+        if: inputs.protocol == '' || contains(format(',{0},', inputs.protocol), ',vless,')
+        env:
+          VLESS_FLOW: xtls-rprx-vision
+          AERION_DIR: ${{ github.workspace }}/Aerion
+        run: |
+          python3 workflows/test_all_protocols_mihomo.py \
+            --only-protocols vless \
+            --aerion-bin "${AERION_DIR}/target/debug/aerion" \
+            --noders-bin "${PWD}/target/debug/noders" \
+            --mihomo-bin /tmp/mihomo \
+            --verbose
+
+      - name: Generate temporary REALITY keys for loopback test
+        if: inputs.protocol == '' || contains(format(',{0},', inputs.protocol), ',vless,')
+        run: |
+          python3 - <<'PY'
+          import base64, os, secrets, subprocess, tempfile
+          with tempfile.TemporaryDirectory() as directory:
+              key = os.path.join(directory, 'reality.pem')
+              subprocess.run(['openssl', 'genpkey', '-algorithm', 'X25519', '-out', key], check=True)
+              private = subprocess.check_output(['openssl', 'pkey', '-in', key, '-outform', 'DER'])[-32:]
+              public = subprocess.check_output(['openssl', 'pkey', '-in', key, '-pubout', '-outform', 'DER'])[-32:]
+          values = {
+              'VLESS_REALITY_PRIVATE_KEY': base64.urlsafe_b64encode(private).decode().rstrip('='),
+              'VLESS_REALITY_PUBLIC_KEY': base64.urlsafe_b64encode(public).decode().rstrip('='),
+              'VLESS_REALITY_SHORT_ID': secrets.token_hex(8),
+          }
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              for name, value in values.items():
+                  output.write(f'{name}={value}\n')
+          PY
+
+      - name: Regress REALITY Vision TCP and XUDP with mihomo
+        if: inputs.protocol == '' || contains(format(',{0},', inputs.protocol), ',vless,')
+        env:
+          VLESS_FLOW: xtls-rprx-vision
+          VLESS_REALITY: '1'
+          AERION_DIR: ${{ github.workspace }}/Aerion
+        run: |
+          python3 workflows/test_all_protocols_mihomo.py \
+            --only-protocols vless \
+            --aerion-bin "${AERION_DIR}/target/debug/aerion" \
+            --noders-bin "${PWD}/target/debug/noders" \
+            --mihomo-bin /tmp/mihomo \
+            --verbose
